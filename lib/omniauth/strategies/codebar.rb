@@ -10,6 +10,9 @@ module OmniAuth
     class Codebar
       include OmniAuth::Strategy
 
+      # Seconds the auth app's clock may run behind ours.
+      CLOCK_LEEWAY = 5
+
       option :name, 'codebar'
       option :auth_url, ENV.fetch('CODEBAR_AUTH_URL', 'http://localhost:3001')
       # The OAuth provider sets aud to the client_id ("planner") in the id_token.
@@ -20,6 +23,7 @@ module OmniAuth
       def request_phase
         state = SecureRandom.hex(16)
         session['omniauth.codebar.state'] = state
+        session['omniauth.codebar.started_at'] = Time.now.to_i
 
         # Generate PKCE verifier and challenge
         code_verifier = generate_code_verifier
@@ -53,6 +57,7 @@ module OmniAuth
 
         # Verify state/nonce
         stored_state = session.delete('omniauth.codebar.state')
+        started_at = session.delete('omniauth.codebar.started_at')
         received_state = request.params['state']
 
         if stored_state.nil? || received_state.nil? || stored_state != received_state
@@ -84,6 +89,12 @@ module OmniAuth
         payload = verify_jwt(id_token)
         if payload.nil?
           return fail!(:invalid_jwt, StandardError.new('JWT verification failed'))
+        end
+
+        # The browser can drop prompt=login from the authorize URL and reuse an
+        # old auth app session. auth_time is signed, so check that instead.
+        unless fresh_login?(payload['auth_time'], started_at)
+          return fail!(:stale_login, StandardError.new('Login predates this sign-in'))
         end
 
         # The planner resolves members by email, and since better-auth 1.7 only
@@ -141,6 +152,14 @@ module OmniAuth
         http.read_timeout = 5
         http.use_ssl = (uri.scheme == 'https')
         http
+      end
+
+      # Did the person log in after this sign-in started? Anything missing or
+      # malformed counts as no.
+      def fresh_login?(auth_time, started_at)
+        return false unless auth_time.is_a?(Integer) && started_at.is_a?(Integer)
+
+        auth_time >= started_at - CLOCK_LEEWAY
       end
 
       # Generate PKCE code verifier (43-128 random characters)

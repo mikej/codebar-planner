@@ -51,6 +51,7 @@ RSpec.describe OmniAuth::Strategies::Codebar do
         expect(status).to eq(302)
         expect(env['rack.session']['omniauth.codebar.state']).to be_present
         expect(env['rack.session']['omniauth.codebar.code_verifier']).to be_present
+        expect(env['rack.session']['omniauth.codebar.started_at']).to be_within(5).of(Time.now.to_i)
 
         location = headers['Location']
         expect(location).to include('/api/auth/oauth2/authorize')
@@ -206,10 +207,13 @@ RSpec.describe OmniAuth::Strategies::Codebar do
         'github_id' => '4242',
         'iss' => auth_url,
         'aud' => 'planner',
+        'auth_time' => auth_time,
         'iat' => Time.now.to_i,
         'exp' => Time.now.to_i + 3600
       }
     end
+    let(:started_at) { Time.now.to_i - 60 }
+    let(:auth_time) { started_at + 30 }
     let(:userinfo_body) do
       {
         'sub' => 'better-auth-user-id',
@@ -222,10 +226,16 @@ RSpec.describe OmniAuth::Strategies::Codebar do
       JWT.encode(token_payload, rsa_key, 'RS256', { kid: 'test-key-1' })
     end
 
+    let(:callback_session) do
+      {
+        'omniauth.codebar.state' => 'some-state',
+        'omniauth.codebar.code_verifier' => 'verifier',
+        'omniauth.codebar.redirect_uri' => 'http://localhost:3000/auth/codebar/callback',
+        'omniauth.codebar.started_at' => started_at
+      }
+    end
     let(:callback_env) do
-      build_env('/auth/codebar/callback',
-                query: 'code=abc&state=some-state',
-                session: { 'omniauth.codebar.state' => 'some-state', 'omniauth.codebar.code_verifier' => 'verifier', 'omniauth.codebar.redirect_uri' => 'http://localhost:3000/auth/codebar/callback' })
+      build_env('/auth/codebar/callback', query: 'code=abc&state=some-state', session: callback_session)
     end
 
     before do
@@ -258,6 +268,65 @@ RSpec.describe OmniAuth::Strategies::Codebar do
       expect(auth_hash[:info][:name]).to eq(name)
       expect(auth_hash[:credentials][:token]).to eq('test-access-token')
       expect(auth_hash[:extra][:raw_info]).to include('sub' => 'better-auth-user-id', 'github_id' => '4242')
+    end
+
+    # prompt=login travels through the browser, which can remove it. auth_time
+    # is signed, so it shows whether the person really logged in again.
+    describe 'login freshness' do
+      shared_examples 'a rejected login' do
+        it 'fails with stale_login' do
+          strategy.call!(callback_env)
+
+          expect(callback_env['omniauth.error.type']).to eq(:stale_login)
+          expect(callback_env['omniauth.auth']).to be_nil
+        end
+      end
+
+      context 'when the login predates this sign-in' do
+        let(:auth_time) { started_at - 3600 }
+
+        it_behaves_like 'a rejected login'
+      end
+
+      context 'when the login is just outside the clock leeway' do
+        let(:auth_time) { started_at - described_class::CLOCK_LEEWAY - 1 }
+
+        it_behaves_like 'a rejected login'
+      end
+
+      context 'when the auth app clock runs slightly behind' do
+        let(:auth_time) { started_at - described_class::CLOCK_LEEWAY }
+
+        it 'accepts the login' do
+          strategy.call!(callback_env)
+
+          expect(callback_env['omniauth.auth']).to be_present
+        end
+      end
+
+      context 'when the id_token has no auth_time' do
+        let(:token_payload) { super().except('auth_time') }
+
+        it_behaves_like 'a rejected login'
+      end
+
+      context 'when auth_time is not a number' do
+        let(:auth_time) { 'now' }
+
+        it_behaves_like 'a rejected login'
+      end
+
+      context 'when the session does not say when the sign-in started' do
+        let(:callback_session) { super().except('omniauth.codebar.started_at') }
+
+        it_behaves_like 'a rejected login'
+      end
+
+      it 'does not leave the start time behind for a later callback' do
+        strategy.call!(callback_env)
+
+        expect(callback_env['rack.session']).not_to have_key('omniauth.codebar.started_at')
+      end
     end
 
     describe 'email source' do
