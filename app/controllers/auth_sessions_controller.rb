@@ -1,4 +1,7 @@
 class AuthSessionsController < ApplicationController
+  # People must be able to sign out without accepting the terms.
+  skip_before_action :accept_terms, only: :destroy
+
   def create
     cookies[:member_type] = params[:member_type]
     redirect_to redirect_path

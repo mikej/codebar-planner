@@ -5,8 +5,8 @@ RSpec.describe 'Signing out' do
     "http://localhost:3001/logout?#{{ redirect_url: 'http://www.example.com/' }.to_query}"
   end
 
-  def sign_in
-    member = Fabricate(:member)
+  def sign_in(**attributes)
+    member = Fabricate(:member, **attributes)
     Fabricate(:auth_service, member:, provider: 'codebar', uid: member.email)
     mock_auth_hash(provider: 'codebar', uid: member.email, email: member.email)
     post '/auth/codebar/callback'
@@ -23,6 +23,14 @@ RSpec.describe 'Signing out' do
     sign_in
     get '/logout'
 
+    expect(session[:member_id]).to be_nil
+  end
+
+  it 'works for a member who has not accepted the terms' do
+    sign_in(accepted_toc_at: nil)
+    get '/logout'
+
+    expect(response).to redirect_to(auth_app_logout)
     expect(session[:member_id]).to be_nil
   end
 
