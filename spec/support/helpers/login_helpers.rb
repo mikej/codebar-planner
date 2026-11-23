@@ -11,7 +11,8 @@ module LoginHelpers
 
   def login(member)
     if respond_to?(:visit)
-      visit '/logout'
+      # Not /logout: it redirects to the auth app, which specs do not run.
+      Capybara.reset_session!
       mock_auth_hash(provider: member.auth_services.first.provider,
                      uid: member.auth_services.first.uid)
       visit '/auth/codebar'
