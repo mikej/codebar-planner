@@ -34,6 +34,9 @@ module OmniAuth
           response_type: 'code',
           state:,
           scope: 'openid profile email',
+          # The auth app keeps its own session, which outlives a planner logout.
+          # Without this it signs the previous account straight back in.
+          prompt: 'login',
           code_challenge:,
           code_challenge_method: 'S256'
         }

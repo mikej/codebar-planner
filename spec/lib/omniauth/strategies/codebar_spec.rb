@@ -63,6 +63,13 @@ RSpec.describe OmniAuth::Strategies::Codebar do
       end
     end
 
+    it 'asks the auth app to authenticate again rather than reuse its session' do
+      _status, headers, _body = strategy.call(build_env('/auth/codebar'))
+
+      query = Rack::Utils.parse_query(URI(headers['Location']).query)
+      expect(query['prompt']).to eq('login')
+    end
+
     it 'generates unique state per request' do
       env1 = build_env('/auth/codebar')
       strategy.call(env1)
